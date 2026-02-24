@@ -4,7 +4,7 @@ description: Design principles for building polished, native-feeling SwiftUI app
 license: MIT
 metadata:
   author: arjitj2
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 This skill encodes design principles derived from comparing polished, production-quality SwiftUI apps against poorly-built ones. The patterns here represent what separates an app that feels "right" from one where the margins, spacing, and text sizes just look "off."
@@ -109,6 +109,17 @@ Use at most 2 values, and only on uppercase labels:
 ```
 
 **Never use 3+ different tracking values** like `kerning(4)`, `kerning(4.5)`, `kerning(5)` -- the differences are imperceptible but the inconsistency registers subconsciously.
+
+### Numeric formatting for identifiers
+Years and other fixed identifiers should not be locale-grouped.
+```swift
+// RIGHT - stable, non-grouped identifier text
+Text(String(year))                  // "2026"
+Text(year, format: .number.grouping(.never))
+
+// WRONG - locale grouping can render "2,026"
+Text("\(year)")
+```
 
 ---
 
@@ -355,18 +366,55 @@ Support all relevant families -- don't skip common ones:
     .accessoryRectangular,   // lock screen rectangle
     .accessoryInline,        // lock screen inline text
     .systemSmall,            // home screen small
+    .systemMedium,           // home screen medium
+    .systemLarge,            // home screen large
 ])
 ```
 
-### Timeline refresh
+### Cross-family visual consistency
+Medium and large home widgets should share the same structural layout:
+- Header: year on the left, percentage on the right
+- Middle: progress bar
+- Footer: `day/total` right aligned
+
+Do not re-invent hierarchy per family unless there is a hard size constraint.
+
+Always include explicit internal padding on home widgets to avoid clipping near rounded edges:
 ```swift
-// RIGHT - daily refresh at midnight (appropriate for day-based data)
+.padding(.horizontal, 12)
+.padding(.vertical, 12)
+```
+
+### Widget memory budget (hard limit)
+Widget extensions have a tight memory budget (commonly around 30 MB). Dense visualizations can be killed by `EXC_RESOURCE` if built from too many nested views.
+
+```swift
+// RIGHT - draw dense dot grids in one pass
+Canvas { context, size in
+    // draw 365/366 dots here
+}
+
+// WRONG - hundreds of nested subviews (high memory overhead)
+LazyVGrid(columns: columns) {
+    ForEach(1...366, id: \.self) { day in
+        ZStack { Circle(); partialFillLayer }
+    }
+}
+```
+
+### Timeline refresh (match data granularity)
+```swift
+// RIGHT - refresh at midnight for day-level data
 let tomorrow = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: now)!)
 Timeline(entries: [entry], policy: .after(tomorrow))
 
-// WRONG - 30 minute refresh for data that changes daily (wastes battery)
-let refreshDate = Calendar.current.date(byAdding: .minute, value: 30, to: now)
-Timeline(entries: [entry], policy: .after(refreshDate))
+// RIGHT - periodic refresh for time-of-day dependent percentages/partial fills
+let refresh = Calendar.current.date(byAdding: .minute, value: 15, to: now)!
+Timeline(entries: [entry], policy: .after(refresh))
+
+// WRONG - minute-level refresh for static daily data
+let tooFrequent = Calendar.current.date(byAdding: .minute, value: 1, to: now)!
+Timeline(entries: [entry], policy: .after(tooFrequent))
 ```
 
 ---
@@ -392,6 +440,34 @@ HStack {
 }
 ```
 
+### Mutually exclusive options
+When options are exclusive (e.g. daily/weekly/monthly cadence), use one selected value, not three independent toggles.
+
+```swift
+// RIGHT - single source of truth
+enum Cadence: String, CaseIterable { case daily, weekly, monthly }
+@State private var cadence: Cadence = .daily
+
+ForEach(Cadence.allCases, id: \.rawValue) { option in
+    Button {
+        cadence = option
+    } label: {
+        HStack {
+            Image(systemName: cadence == option ? "checkmark.circle.fill" : "circle")
+            Text(option.rawValue.capitalized)
+        }
+    }
+}
+
+// RIGHT - one preview action when content is shared
+Button("Preview") { sendPreview() }
+
+// WRONG - independent toggles allow contradictory state
+Toggle("Daily", isOn: $daily)
+Toggle("Weekly", isOn: $weekly)
+Toggle("Monthly", isOn: $monthly)
+```
+
 ### Animated transitions for changing numbers
 ```swift
 // Add to any Text that displays a changing numeric value
@@ -410,6 +486,11 @@ struct YearProgress {
     static func current() -> YearProgress { ... }
 }
 // Used by both ContentView and widget TimelineProvider
+
+// If percentage is shown as live progress, include time-of-day in shared math
+let dayProgress = elapsedInCurrentDay / totalSecondsInDay
+let elapsedDays = Double(dayOfYear - 1) + dayProgress
+let fraction = elapsedDays / Double(totalDays)
 
 // WRONG - separate snapshot structs with duplicated date math
 struct YearProgressSnapshot { ... }            // in app
@@ -432,7 +513,12 @@ Before shipping any SwiftUI view, verify:
 - [ ] Toggle rows use Toggle's built-in label (not `.labelsHidden()`)
 - [ ] Lock screen widgets use `Gauge` (not manual circle drawing)
 - [ ] Widget background uses `.containerBackground(.fill.tertiary, for: .widget)`
+- [ ] Year/identifier text avoids locale grouping when grouping is not desired
 - [ ] Tracking/kerning limited to 2 values max
 - [ ] NavigationStack is used (not bare ZStack)
-- [ ] Timeline refresh rate matches data change frequency
+- [ ] Timeline refresh rate matches data granularity (midnight vs periodic)
+- [ ] Large/dense widget visuals use `Canvas` or similarly lightweight rendering
+- [ ] Medium and large widget families share consistent hierarchy and internal padding
+- [ ] Exclusive choices use a single selected value (not multiple toggles)
+- [ ] Percentages include time-of-day when UI implies live progress
 - [ ] No `minimumScaleFactor` hacks -- fix the layout instead
