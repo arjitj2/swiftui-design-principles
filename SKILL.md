@@ -4,7 +4,7 @@ description: Design principles for building polished, native-feeling SwiftUI app
 license: MIT
 metadata:
   author: arjitj2
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 This skill encodes design principles derived from comparing polished, production-quality SwiftUI apps against poorly-built ones. The patterns here represent what separates an app that feels "right" from one where the margins, spacing, and text sizes just look "off."
@@ -13,7 +13,9 @@ Apply these principles whenever building or modifying SwiftUI interfaces, Widget
 
 ## Core Philosophy
 
-**Restraint over decoration.** Every pixel must earn its place. A polished app uses fewer colors, fewer font sizes, and fewer spacing values — but uses them consistently. Over-engineering visual elements (custom gradients, decorative borders, bespoke dividers) creates visual noise. Native components and system colors create harmony.
+**Restraint over decoration.** Every pixel must earn its place. A polished app uses fewer colors, fewer font sizes, fewer spacing values, and fewer words — but uses them consistently. Over-engineering visual elements (custom gradients, decorative borders, bespoke dividers) creates visual noise. Native components and system colors create harmony.
+
+**Attention is scarce.** Keep UI copy shorter than you think it needs to be. Prefer one clear headline and one compact supporting block over repeated explanation in the title, subtitle, body, and footer. If a screen needs rationale, put it in one purposeful place instead of scattering it across the page.
 
 ---
 
@@ -477,7 +479,76 @@ Text(String(format: "%.2f", percentage))
 
 ---
 
-## 9. Data Model: Share Between App and Widgets
+## 9. Interactive Editors: Centralize Geometry and State
+
+Interactive editors (collages, crops, canvases, media framing tools, layout pickers) need stricter state and layout discipline than ordinary forms.
+
+### Presentation state
+Present editor flows from payload state, not from a separate `Bool` plus independently-managed data.
+
+```swift
+// RIGHT - presentation only happens when payload exists
+@State private var activeCropRequest: CropRequest?
+
+.sheet(item: $activeCropRequest) { request in
+    CropEditor(request: request)
+}
+
+// WRONG - the sheet can open before the backing data is ready
+@State private var showCropEditor = false
+@State private var selectedImage: UIImage?
+
+.sheet(isPresented: $showCropEditor) {
+    if let selectedImage { CropEditor(image: selectedImage) }
+}
+```
+
+### Shared geometry model
+If the app previews pan/zoom/crop/layout live and later exports the result, use one shared geometry model for both preview and render.
+
+```swift
+// RIGHT - one source of truth for bounds and transforms
+let normalized = EditorGeometry.normalizedAdjustment(adjustment, imageSize: image.size, slotSize: slotSize)
+let drawRect = EditorGeometry.drawRect(for: image.size, in: slotRect, adjustment: adjustment)
+
+// WRONG - preview and export each invent their own math
+let previewOffset = ...
+let exportOffset = ...
+```
+
+If a user can zoom out enough to reveal background, that must be an intentional part of the shared geometry model, not an editor-only exception.
+
+### Gesture coordination
+Tap, long-press-drag, and pinch are not independent features. In SwiftUI they compete unless you model their relationship explicitly.
+
+- Use a single interaction state for the active tile/card/canvas item.
+- Decide which gesture has priority and which ones should run simultaneously.
+- Reset temporary gesture state deliberately when selection changes.
+- Prefer one coherent state machine over scattered booleans tied to individual gestures.
+
+### Fixed editor layout
+If the screen must not scroll, budget vertical space top-down using a few named regions:
+- header
+- canvas stage
+- settings region
+- bottom toolbar
+
+Keep that sizing math in one place. Don't let each subview invent its own height.
+
+### Custom headers and safe areas
+If you replace the system navigation bar with a custom header:
+- Be explicit about whether the parent already respects the safe area.
+- Do not add `safeAreaInsets.top` reflexively; double-counting it creates obvious dead space.
+- Keep custom headers compact. They should feel like navigation chrome, not a full content section.
+
+### Settings surfaces
+When an editor has several configuration modes (`Layout`, `Border`, `Ratio`, `Background`, etc.), show one active settings surface at a time instead of stacking every control on screen.
+
+This keeps the canvas visually dominant and makes each control group easier to understand.
+
+---
+
+## 10. Data Model: Share Between App and Widgets
 
 ```swift
 // RIGHT - one model used everywhere
@@ -499,7 +570,7 @@ struct YearProgressWidgetSnapshot { ... }      // in widget extension (duplicate
 
 ---
 
-## 10. Quick Checklist
+## 11. Quick Checklist
 
 Before shipping any SwiftUI view, verify:
 
@@ -522,3 +593,8 @@ Before shipping any SwiftUI view, verify:
 - [ ] Exclusive choices use a single selected value (not multiple toggles)
 - [ ] Percentages include time-of-day when UI implies live progress
 - [ ] No `minimumScaleFactor` hacks -- fix the layout instead
+- [ ] Interactive editors present from payload state, not `Bool` + separate data
+- [ ] Preview and export share the same geometry model for pan/zoom/crop/layout
+- [ ] Custom headers do not double-count top safe-area inset
+- [ ] No-scroll editor screens budget height through a centralized layout model
+- [ ] Multi-mode editors show one focused settings surface instead of every control at once
